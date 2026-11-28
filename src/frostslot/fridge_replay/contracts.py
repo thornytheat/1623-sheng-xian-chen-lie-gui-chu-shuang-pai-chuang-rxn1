@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..coil_condition.contracts import Signal
 
@@ -27,6 +27,8 @@ class Assessment:
     radius: float | None
     test_passed: bool
     report: dict
+    group_passed: dict[str, bool] = field(default_factory=dict)
+    group_reasons: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

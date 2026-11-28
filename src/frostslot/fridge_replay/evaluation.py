@@ -14,6 +14,28 @@ def percentile(values, coverage):
     return ordered[rank - 1]
 
 
+def survival_quantile(samples, coverage):
+    """右删失样本的生存分位数（Kaplan–Meier）。
+
+    ``samples`` 为 ``(time, observed)``：回执已复温用真实耗时，仍未复温的
+    回执只给出已观察分钟数并标记为删失。这样既不会把「尚未复温」当成实际
+    耗时排短，也不会整笔丢弃而让样本分布偏移。
+    """
+    data = sorted((float(time), bool(observed)) for time, observed in samples)
+    if not data:
+        return None
+    survival = 1.0
+    for moment in sorted({time for time, _ in data}):
+        at_risk = sum(1 for time, _ in data if time >= moment)
+        events = sum(1 for time, seen in data if time == moment and seen)
+        if events:
+            survival *= 1 - events / at_risk
+        if survival <= 1 - coverage + 1e-12:
+            return moment
+    # 删失过多、生存曲线未降到目标覆盖时，用观察到的最大分钟数兜底。
+    return data[-1][0]
+
+
 def primary_loss(actual, predicted):
     return abs(actual - predicted)
 
@@ -134,10 +156,33 @@ def evaluate(rows, radius):
             reliability=reliability(observed),
         )
     elif TARGET == "censored":
+        bound = None if radius is None else [row.predicted + radius for row in rows]
+        if bound is None:
+            on_time = overtime = None
+        else:
+            # 超过上界即超时，无论回执是否已复温；未复温但未越界的单仍待定，
+            # 既不算准时也不计超时。
+            overtime = sum(
+                1 for row, limit in zip(rows, bound) if row.actual > limit
+            )
+            on_time = sum(
+                1
+                for row, limit in zip(rows, bound)
+                if row.occurred and row.actual <= limit
+            )
         result.update(
             concordance=censored_order(rows),
             reference_concordance=censored_order(rows, baseline=True),
             censored=len(rows) - len(observed),
+            on_time=on_time,
+            overtime=overtime,
+            pending=None
+            if on_time is None
+            else len(rows) - on_time - overtime,
+            on_time_share=on_time / len(rows) if on_time is not None and rows else None,
+            overtime_share=overtime / len(rows)
+            if overtime is not None and rows
+            else None,
         )
     if radius is not None and observed:
         result["interval_coverage"] = sum(

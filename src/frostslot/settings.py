@@ -1,8 +1,12 @@
 PROJECT_NAME = "生鲜陈列柜除霜排窗"
 ROLE = "门店设备主管"
 MODEL_LABEL = "近邻条件分位数"
-TARGET = "continuous"
+TARGET = "censored"
 UNIT = "min"
+CLOCK_MINUTES = 15
+UPPER_COVERAGE = 0.9
+REPLAY_MIN_RECEIPTS = 16
+ONTIME_SHARE = 0.9
 ACTION_LABEL = "预约除霜与复温"
 RESERVE_LABEL = "门店除霜工位"
 DEFAULT_DAY = 144

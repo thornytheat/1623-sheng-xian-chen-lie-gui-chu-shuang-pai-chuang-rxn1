@@ -38,6 +38,10 @@ def fit(signals: list[Signal], labels: dict[str, Outcome]) -> Fit:
             for signal in ordered
             if signal.record.case_id in labels
         ]
+        if TARGET == "censored":
+            # 尚未复温的回执只提供已观察分钟数，不是真实耗时；点估计不把删失
+            # 值当标签，但上方分位仍由这些删失样本参与估计。
+            rows = [row for row in rows if row.outcome.occurred]
     grouped = defaultdict(list)
     for row in rows:
         grouped[row.signal.record.group].append(row)

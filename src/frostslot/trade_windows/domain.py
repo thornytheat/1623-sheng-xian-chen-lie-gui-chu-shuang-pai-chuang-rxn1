@@ -1,7 +1,12 @@
 from math import ceil
 
-from ..settings import ACTION_LABEL, FIELD_BOUNDS
+from ..settings import ACTION_LABEL, CLOCK_MINUTES, FIELD_BOUNDS
 from .contracts import Request
+
+
+def grid_units(minutes: float) -> int:
+    """把复温上界向上折成整格；每格 15 分钟，不足一格按一格计。"""
+    return max(1, ceil(minutes / CLOCK_MINUTES))
 
 
 def project_request(card, gate, calendar_day=None) -> Request:
@@ -16,11 +21,13 @@ def project_request(card, gate, calendar_day=None) -> Request:
     occupancy = values["occupancy"]
     idle_window = values["idle_window"]
     score = card.estimate if gate.allowed else card.prior
+    # 排窗按复温上界留时：上界折整格后的时长才是本单需要占用的窗口。
+    planned = card.upper if gate.allowed and card.upper is not None else score
     blocked = idle_window < 18 or occupancy > 78
     priority = max(
         0, (score - 8) * (1 + frost_mm / 22) - max(0, score - idle_window) * 2
     )
-    units = max(1, min(5, ceil(score / 18)))
+    units = grid_units(planned)
     status = "candidate"
     reason = "RULE_ELIGIBLE"
     details = ()
@@ -32,11 +39,11 @@ def project_request(card, gate, calendar_day=None) -> Request:
         status, reason, details = "manual", "TRUST_REVIEW", gate.reasons
     elif priority <= 0:
         status, reason, details = "monitor", "BELOW_ACTION", ("预计收益未达到处置阈值",)
-    if status == "candidate" and units * 15 > idle_window:
+    if status == "candidate" and units * CLOCK_MINUTES > idle_window:
         status, reason, details = (
             "held",
             "WINDOW_TOO_SHORT",
-            ("完整作业时长超过许可窗口",),
+            ("复温上界折整格后超过许可窗口",),
         )
     if status == "candidate" and record.clock + units > 96:
         status, reason, details = "held", "CROSS_SHIFT", ("作业跨过本班日边界",)

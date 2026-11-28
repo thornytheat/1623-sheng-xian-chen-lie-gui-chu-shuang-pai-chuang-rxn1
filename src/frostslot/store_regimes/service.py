@@ -58,7 +58,9 @@ def review(reference, candidates):
     )
 
 
-def decide(signal, report, assessment_passed, reference):
+def decide(
+    signal, report, assessment_passed, reference, group_passed=None, group_reasons=None
+):
     notes = []
     if set(signal.missing) & CRITICAL_FIELDS:
         notes.append("MISSING_DECISION_FIELD")
@@ -67,6 +69,22 @@ def decide(signal, report, assessment_passed, reference):
     cohort = report.groups[signal.record.group]
     if cohort.status in {"LOW_SUPPORT", "REGIME_CHANGED"}:
         notes.append(cohort.status)
+    # 门店组独立回放不足或准时占比不达标时，本组单据转人工且不占工位。
+    if group_passed is not None:
+        passed = group_passed.get(signal.record.group)
+        if passed is None:
+            passed = False
+            reasons = (
+                group_reasons.get(signal.record.group, ("REPLAY_TOO_THIN",))
+                if group_reasons
+                else ("REPLAY_TOO_THIN",)
+            )
+        else:
+            reasons = (
+                group_reasons.get(signal.record.group, ()) if group_reasons else ()
+            )
+        if not passed:
+            notes.extend(reasons or ("REPLAY_GATE",))
     local = [entry for entry in reference if entry.record.group == signal.record.group]
     if len(local) >= 14 and extreme_signal(signal, local):
         notes.append("OUT_OF_REFERENCE")

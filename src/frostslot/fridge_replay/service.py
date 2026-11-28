@@ -3,9 +3,21 @@ from dataclasses import replace
 
 from ..cabinet_telemetry.service import known_labels
 from ..recovery_neighbors.service import score
-from ..settings import METRIC_LABEL, TARGET
+from ..settings import (
+    GROUPS,
+    METRIC_LABEL,
+    ONTIME_SHARE,
+    REPLAY_MIN_RECEIPTS,
+    TARGET,
+    UPPER_COVERAGE,
+)
 from .contracts import Assessment, Folds, Paired, ScoreCard
-from .evaluation import apply_calibration, calibrate, evaluate, percentile
+from .evaluation import (
+    apply_calibration,
+    calibrate,
+    evaluate,
+    survival_quantile,
+)
 
 
 def split(as_of):
@@ -52,12 +64,17 @@ def backcheck(signals, intake, bounds, model):
         replace(row, predicted=apply_calibration(row.predicted, steps))
         for row in holdout
     ]
+    # 上界余量取校准段残差的删失生存分位：已复温回执按真实差值计，
+    # 未复温回执只给出已观察到的差值并标记为删失，既不留短也不整笔丢弃。
     radius = (
         None
         if TARGET in {"binary", "anomaly"} or len(calibration) < 16
-        else percentile(
-            [abs(row.actual - row.predicted) for row in calibration if row.occurred],
-            0.80,
+        else max(
+            0.0,
+            survival_quantile(
+                [(row.actual - row.predicted, row.occurred) for row in calibration],
+                UPPER_COVERAGE,
+            ),
         )
     )
     overall = evaluate(evidence, radius)
@@ -74,10 +91,34 @@ def backcheck(signals, intake, bounds, model):
     grouped = defaultdict(list)
     for row in evidence:
         grouped[row.group].append(row)
+    groups = {k: evaluate(rows, radius) for k, rows in sorted(grouped.items())}
+    group_passed = {}
+    group_reasons = {}
+    for name in GROUPS:
+        rows, stats = grouped.get(name, []), groups.get(name)
+        reasons = []
+        if len(rows) < REPLAY_MIN_RECEIPTS:
+            reasons.append("REPLAY_TOO_THIN")
+        if stats is None or stats["on_time_share"] is None:
+            reasons.append("REPLAY_TOO_THIN")
+        elif stats["on_time_share"] < ONTIME_SHARE:
+            reasons.append("ONTIME_SHARE_LOW")
+        group_reasons[name] = tuple(reasons)
+        group_passed[name] = not reasons
+    # 没有独立回放的具体业务组按「不足十六份」转人工。
+    for name in sorted(set(grouped) - set(GROUPS)):
+        group_reasons[name] = ("REPLAY_TOO_THIN",)
+        group_passed[name] = False
     report = {
         "metric": METRIC_LABEL,
         "overall": overall,
-        "groups": {k: evaluate(rows, radius) for k, rows in sorted(grouped.items())},
+        "groups": groups,
+        "group_gate": {
+            "minimum_receipts": REPLAY_MIN_RECEIPTS,
+            "minimum_on_time_share": ONTIME_SHARE,
+            "passed": group_passed,
+            "reasons": group_reasons,
+        },
         "calibration_cases": len(calibration),
         "holdout_cases": len(holdout),
         "holdout_days": [bounds.calibrate_before, bounds.validate_before - 1],
@@ -100,7 +141,9 @@ def backcheck(signals, intake, bounds, model):
         and len(calibration) >= 16
         and overall["observed_support"] >= 16
     )
-    return Assessment(steps, radius, gate, report)
+    return Assessment(
+        steps, radius, gate, report, group_passed, group_reasons
+    )
 
 
 def score_card(model, assessment, signal):

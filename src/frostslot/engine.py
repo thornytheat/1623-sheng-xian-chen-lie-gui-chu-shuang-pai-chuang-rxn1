@@ -55,7 +55,14 @@ def plan(packet=None, *, as_of=DEFAULT_DAY, capacity=DEFAULT_BUDGET):
     decisions = []
     details = {}
     for signal in ready:
-        rules = decide(signal, shifts, assessment.test_passed, history)
+        rules = decide(
+            signal,
+            shifts,
+            assessment.test_passed,
+            history,
+            assessment.group_passed,
+            assessment.group_reasons,
+        )
         estimate = score_card(model, assessment, signal)
         fields = signal.record.reported
         filled = {
@@ -65,7 +72,13 @@ def plan(packet=None, *, as_of=DEFAULT_DAY, capacity=DEFAULT_BUDGET):
             for key, (lo, hi) in FIELD_BOUNDS.items()
         }
         operative_score = estimate.estimate if rules.allowed else estimate.prior
-        operating = operational_check(filled, operative_score)
+        # 排窗按复温上界占用窗口，工位复核也以折整格前的上界衡量剩余窗口。
+        window_score = (
+            estimate.upper
+            if rules.allowed and estimate.upper is not None
+            else operative_score
+        )
+        operating = operational_check(filled, window_score)
         local = context(
             signal,
             current_groups[signal.record.group],
